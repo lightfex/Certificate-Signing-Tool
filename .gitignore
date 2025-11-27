@@ -1,0 +1,34 @@
+# Build output
+sign_cert
+*.o
+*.so
+*.a
+
+# Test files
+test_server.key
+test_server.csr
+test_server.crt
+test_server.ext
+
+# Certificate files (user specific)
+*.crt
+*.key
+*.csr
+*.pem
+*.p12
+*.pfx
+ca.srl
+
+# Backup files
+*~
+*.bak
+*.swp
+.*.swp
+
+# IDE
+.vscode/
+.idea/
+*.iml
+
+# macOS
+.DS_Store
