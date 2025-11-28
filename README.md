@@ -1,6 +1,6 @@
 # Certificate Signing Tool with YubiKey/PKCS#11 Support
 
-这个程序实现了使用存储在YubiKey或其他PKCS#11设备中的CA私钥来签发证书的功能。
+这个程序实现了使用存储在YubiKey或其他PKCS#11设备中的CA私钥来签发证书的功能。**新增功能**：现在支持CA证书也从PKCS#11设备中读取，实现完全基于硬件密钥的证书签发。
 
 ## 支持平台
 
@@ -17,6 +17,14 @@ openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial \
 ```
 
 但是CA私钥从PKCS#11设备(如YubiKey)中读取,而不是从文件系统。
+
+**新功能**：CA证书也可以从PKCS#11设备中读取，支持两种模式：
+1. **混合模式**：CA证书从文件读取 + CA私钥从PKCS#11设备读取（原有功能）
+2. **完全硬件模式**：CA证书和私钥都从PKCS#11设备读取（新增功能）
+
+**增强功能**：
+- 自动显示 CA 证书的基本信息（主题、颁发者、有效期、公钥类型等）
+- 内置 `-list` 选项，可直接列出 PKCS#11 设备中的所有证书和私钥及其 ID
 
 ## 依赖项
 
@@ -180,7 +188,9 @@ make
 
 ### 基本用法
 
-#### Linux/macOS
+#### 方式一：混合模式（CA证书从文件读取）
+
+##### Linux/macOS
 
 ```bash
 ./sign_cert -in server.csr -CA ca.crt -out server.crt \
@@ -188,7 +198,7 @@ make
     -keyid 01 -pin 123456 -days 365 -extfile server.ext
 ```
 
-#### Windows
+##### Windows
 
 ```powershell
 .\build\Release\sign_cert.exe -in server.csr -CA ca.crt -out server.crt ^
@@ -196,9 +206,27 @@ make
     -keyid 01 -pin 123456 -days 365 -extfile server.ext
 ```
 
+#### 方式二：完全硬件模式（CA证书和私钥都从PKCS#11设备读取）
+
+##### Linux/macOS
+
+```bash
+./sign_cert -in server.csr -CAcert 01 -out server.crt \
+    -pkcs11 /usr/lib/x86_64-linux-gnu/opensc-pkcs11.so \
+    -keyid 01 -pin 123456 -days 365 -extfile server.ext
+```
+
+##### Windows
+
+```powershell
+.\build\Release\sign_cert.exe -in server.csr -CAcert 01 -out server.crt ^
+    -pkcs11 "C:\Program Files\OpenSC Project\OpenSC\pkcs11\opensc-pkcs11.dll" ^
+    -keyid 01 -pin 123456 -days 365 -extfile server.ext
+```
+
 或使用 YubiKey 的 PKCS#11 模块:
 ```powershell
-.\build\Release\sign_cert.exe -in server.csr -CA ca.crt -out server.crt ^
+.\build\Release\sign_cert.exe -in server.csr -CAcert 01 -out server.crt ^
     -pkcs11 "C:\Program Files\Yubico\Yubico PIV Tool\bin\libykcs11.dll" ^
     -keyid 01 -pin 123456 -days 365 -extfile server.ext
 ```
@@ -207,7 +235,8 @@ make
 
 **必需参数：**
 - `-in FILE`: 输入的证书签名请求(CSR)文件
-- `-CA FILE`: CA证书文件
+- `-CA FILE`: CA证书文件（与 `-CAcert` 互斥，二选一）
+- `-CAcert ID`: PKCS#11设备中CA证书的ID（十六进制格式，如：01）（与 `-CA` 互斥，二选一）
 - `-out FILE`: 输出的签名证书文件
 - `-keyid ID`: PKCS#11设备中私钥的ID（十六进制格式，如：01）
 
@@ -217,34 +246,91 @@ make
 - `-days N`: 证书有效期天数（默认：365）
 - `-extfile FILE`: X.509扩展配置文件
 
-### 查找密钥ID
+**注意**：
+- 使用 `-CA` 参数时，CA证书从文件读取（混合模式）
+- 使用 `-CAcert` 参数时，CA证书从PKCS#11设备读取（完全硬件模式）
+- 两个参数不能同时使用，必须选择其中一个
 
-#### Linux/macOS
+### 查找密钥和证书ID
 
-如果不知道YubiKey中密钥的ID，可以使用以下命令查看：
+#### 使用内置的 -list 选项（推荐）
 
+程序内置了列出 PKCS#11 设备中所有证书和私钥的功能：
+
+```bash
+# Linux/macOS
+./sign_cert -list -pin 123456
+
+# Windows
+.\build\Release\sign_cert.exe -list -pin 123456
+
+# 可以指定不同的PKCS#11模块
+./sign_cert -list -pkcs11 /usr/lib/x86_64-linux-gnu/libykcs11.so -pin 123456
+```
+
+输出示例：
+```
+Listing PKCS#11 Objects
+========================
+Module: /usr/lib/x86_64-linux-gnu/opensc-pkcs11.so
+
+Found 1 slot(s)
+
+Certificates:
+-------------
+
+Certificate 1:
+  ID:    01
+  Label: Certificate for Digital Signature
+  Subject: /C=CN/O=My Company/CN=My CA
+
+Private Keys:
+-------------
+
+Private Key 1:
+  ID:    01
+  Label: Private key for Digital Signature
+  Type:  RSA
+```
+
+记下证书和密钥的 ID（通常是相同的，这里是 `01`）。
+
+#### 使用 pkcs11-tool（备选方法）
+
+##### Linux/macOS
+
+如果不知道YubiKey中密钥或证书的ID，也可以使用以下命令查看：
+
+查看所有对象（包括证书和密钥）：
 ```bash
 pkcs11-tool --module /usr/lib/x86_64-linux-gnu/opensc-pkcs11.so --list-objects --login
 ```
 
-或者使用：
-
+仅查看密钥：
 ```bash
 pkcs11-tool --module /usr/lib/x86_64-linux-gnu/opensc-pkcs11.so --list-keys --login
 ```
 
-#### Windows
+查找输出中的 `ID:` 字段。通常CA证书和CA私钥会使用相同的ID。
 
-在 Windows 上,你需要先下载 OpenSC 工具。OpenSC 安装包已包含 `pkcs11-tool.exe`。
+##### Windows
 
-使用 PowerShell:
+在 Windows 上，也可以使用程序内置的 `-list` 选项：
+
+```powershell
+.\build\Release\sign_cert.exe -list -pin 123456
+```
+
+或者使用 OpenSC 工具。OpenSC 安装包已包含 `pkcs11-tool.exe`。
+
+使用 PowerShell 查看所有对象（包括证书和密钥）：
 ```powershell
 # 使用 OpenSC 的 pkcs11-tool
 & "C:\Program Files\OpenSC Project\OpenSC\tools\pkcs11-tool.exe" `
   --module "C:\Program Files\OpenSC Project\OpenSC\pkcs11\opensc-pkcs11.dll" `
   --list-objects --login
 
-# 或列出密钥
+# 或仅列出密钥
 & "C:\Program Files\OpenSC Project\OpenSC\tools\pkcs11-tool.exe" `
   --module "C:\Program Files\OpenSC Project\OpenSC\pkcs11\opensc-pkcs11.dll" `
   --list-keys --login
@@ -257,7 +343,7 @@ ykman piv info
 ykman piv keys list
 ```
 
-查找输出中的 `ID:` 字段。
+查找输出中的 `ID:` 字段。通常CA证书和CA私钥会使用相同的ID。
 
 ### 扩展配置文件示例
 
@@ -286,7 +372,9 @@ keyUsage = digitalSignature, keyEncipherment
 
 ## 完整示例
 
-### 1. 准备CSR文件
+### 示例一：混合模式（CA证书从文件读取）
+
+#### 1. 准备CSR文件
 
 首先创建一个证书签名请求：
 
@@ -295,7 +383,7 @@ openssl req -new -newkey rsa:2048 -nodes -keyout server.key \
     -out server.csr -subj "/CN=example.com/O=My Company/C=CN"
 ```
 
-### 2. 准备扩展文件
+#### 2. 准备扩展文件
 
 创建 `server.ext`:
 
@@ -313,14 +401,68 @@ DNS.2 = www.example.com
 EOF
 ```
 
-### 3. 使用YubiKey中的CA私钥签发证书
+#### 3. 使用YubiKey中的CA私钥签发证书（CA证书从文件读取）
 
 ```bash
 ./sign_cert -in server.csr -CA ca.crt -out server.crt \
     -keyid 01 -pin 123456 -days 365 -extfile server.ext
 ```
 
-### 4. 验证生成的证书
+#### 4. 验证生成的证书
+
+```bash
+openssl x509 -in server.crt -text -noout
+```
+
+### 示例二：完全硬件模式（CA证书和私钥都从PKCS#11设备读取）
+
+#### 1. 准备CSR文件
+
+与示例一相同，创建证书签名请求：
+
+```bash
+openssl req -new -newkey rsa:2048 -nodes -keyout server.key \
+    -out server.csr -subj "/CN=example.com/O=My Company/C=CN"
+```
+
+#### 2. 准备扩展文件
+
+创建 `server.ext`（与示例一相同）
+
+#### 3. 查找PKCS#11设备中的证书和密钥ID
+
+```bash
+pkcs11-tool --module /usr/lib/x86_64-linux-gnu/opensc-pkcs11.so --list-objects --login
+```
+
+输出示例：
+```
+Certificate Object; type = X.509 cert
+  label:      Certificate for Digital Signature
+  subject:    CN=My CA,O=My Company,C=CN
+  ID:         01
+
+Private Key Object; RSA
+  label:      Private key for Digital Signature
+  ID:         01
+  Usage:      decrypt, sign, unwrap
+```
+
+记下证书和密钥的 ID（通常是相同的，这里是 `01`）。
+
+#### 4. 使用PKCS#11设备中的CA证书和私钥签发证书
+
+```bash
+./sign_cert -in server.csr -CAcert 01 -out server.crt \
+    -keyid 01 -pin 123456 -days 365 -extfile server.ext
+```
+
+**注意**：
+- `-CAcert 01` 指定从PKCS#11设备读取ID为01的CA证书
+- `-keyid 01` 指定从PKCS#11设备读取ID为01的CA私钥
+- 通常证书和私钥使用相同的ID
+
+#### 5. 验证生成的证书
 
 ```bash
 openssl x509 -in server.crt -text -noout
